@@ -144,6 +144,30 @@ func yaml_emitter_set_emitter_error(emitter *yaml_emitter_t, problem string) boo
 
 // Emit an event.
 func yaml_emitter_emit(emitter *yaml_emitter_t, event *yaml_event_t) bool {
+	// Reuse the queue's storage. An append past the events already emitted
+	// makes the queue as long as the stream. No more than three events wait
+	// at a time, so the queue keeps its capacity for a stream of any length
+	// or depth.
+	if emitter.events_head == len(emitter.events) {
+		// No event waits, so the queue can start again.
+		emitter.events = emitter.events[:0]
+		emitter.events_head = 0
+	} else if emitter.events_head > 0 && len(emitter.events) == cap(emitter.events) {
+		// Move the events that wait to the front. The slots before
+		// events_head are clear already, because yaml_event_delete clears
+		// each event after it is emitted. Clear only the slots that the
+		// events leave.
+		n := copy(emitter.events, emitter.events[emitter.events_head:])
+		start := emitter.events_head
+		if start < n {
+			start = n
+		}
+		for i := start; i < len(emitter.events); i++ {
+			emitter.events[i] = yaml_event_t{}
+		}
+		emitter.events = emitter.events[:n]
+		emitter.events_head = 0
+	}
 	emitter.events = append(emitter.events, *event)
 	for !yaml_emitter_need_more_events(emitter) {
 		event := &emitter.events[emitter.events_head]
